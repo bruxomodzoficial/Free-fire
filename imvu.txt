@@ -1,0 +1,336 @@
+# 1. Limpar e configurar diretório
+rm -rf imvu-prive && mkdir imvu-prive && cd imvu-prive
+pkg update -y && pkg upgrade -y
+pkg install nodejs -y
+
+# 2. Criar package.json
+cat > package.json << 'EOF'
+{
+  "name": "bot-imvu-prive",
+  "version": "2.0.0",
+  "main": "server.js",
+  "dependencies": {
+    "express": "^4.18.2",
+    "node-fetch": "2"
+  }
+}
+EOF
+npm install
+
+# 3. Criar o Servidor Backend (server.js)
+cat > server.js << 'EOF'
+const express = require('express');
+const fetch = require('node-fetch');
+const app = express();
+
+app.use(express.static('public'));
+
+async function getProduto(productId) {
+    try {
+        const url = `https://api.imvu.com/product/product-${productId}`;
+        const res = await fetch(url);
+        const json = await res.json();
+        const data = json?.denormalized?.[url]?.data;
+        if(!data) return null;
+        return {
+            id: data.product_id,
+            nome: data.product_name || "Sem nome",
+            preco: data.product_price || 0,
+            rating: data.rating || "GA",
+            creator: data.creator_name || "N/A",
+            creator_id: data.creator_cid,
+            imagem: data.product_image || data.preview_image || "",
+            categoria: data.categories ? data.categories[data.categories.length - 1] : "Geral",
+            lucro: data.profit || 0,
+            link: `https://www.imvu.com/shop/product.php?products_id=${productId}`
+        };
+    } catch { return null; }
+}
+
+app.get('/api/user/:id', async (req, res) => {
+    try {
+        const id = req.params.id;
+        const url = `https://api.imvu.com/user/user-${id}`;
+        const response = await fetch(url);
+        const json = await response.json();
+        const data = json?.denormalized?.[url]?.data;
+        if (!data) return res.json({ erro: true });
+        res.json({
+            id: data.legacy_cid || id,
+            username: data.username,
+            display: data.display_name?.trim() || data.username,
+            foto: data.thumbnail_url || data.avatar_image,
+            online: data.online,
+            genero: data.gender === 'm' ? 'Masculino' : 'Feminino',
+            idade: data.age || "N/A",
+            pais: data.country ? data.country.toUpperCase() : "BR",
+            registrado: data.registered ? new Date(data.registered * 1000).toLocaleDateString('pt-BR', {month: 'long', year: 'numeric'}) : "N/A",
+            bio: data.tagline || "Sem bio disponível",
+            is_vip: data.is_vip,
+            is_ap: data.is_ap,
+            is_ag: data.is_ageverified,
+            is_creator: data.is_creator,
+            relacao: data.relationship_status === 1 ? "Solteiro(a)" : "Em um relacionamento"
+        });
+    } catch (e) { res.json({ erro: true }); }
+});
+
+app.get('/api/outfit/:id', async (req,res) => {
+    try {
+        const url = `https://api.imvu.com/look_model/look_model-avatar-${req.params.id}`;
+        const resF = await fetch(url);
+        const json = await resF.json();
+        const data = json.denormalized[url].data;
+        const promessas = data.products.map(p => getProduto(p.product_id));
+        const resultados = await Promise.all(promessas);
+        res.json({ avatarImg: data.avatar_image, produtos: resultados.filter(p => p !== null) });
+    } catch { res.json({erro: true}); }
+});
+
+app.get('/api/product/:id', async (req,res) => {
+    const p = await getProduto(req.params.id);
+    res.json(p ? p : {erro: true});
+});
+
+app.listen(3000, () => console.log("🔥 BOT IMVU PRIVE ATIVO\n📍 Acesse: http://localhost:3000"));
+EOF
+
+# 4. Criar Interface Frontend (public/index.html)
+mkdir public
+cat > public/index.html << 'EOF'
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BOT IMVU PRIVE | ISAC SANTOS</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        :root { --main: #ff0055; --bg: #050505; --card: #121212; --text: #e0e0e0; --neon: 0 0 15px rgba(255, 0, 85, 0.4); }
+        body { margin:0; font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); overflow-x: hidden; }
+        
+        /* Header & Brand */
+        .header { background: #000; padding: 20px; text-align: center; border-bottom: 2px solid var(--main); box-shadow: var(--neon); }
+        .header h1 { margin: 0; font-size: 22px; letter-spacing: 2px; color: var(--main); text-shadow: var(--neon); }
+        .header p { margin: 5px 0 0; font-size: 12px; color: #666; font-weight: bold; }
+
+        /* Navigation */
+        .nav { display: flex; justify-content: center; background: #000; padding: 10px; gap: 10px; position: sticky; top: 0; z-index: 1000; }
+        .nav button { background: transparent; border: 1px solid #222; color: #888; padding: 12px 15px; border-radius: 12px; cursor: pointer; transition: 0.3s; font-size: 13px; font-weight: 600; flex: 1; max-width: 120px; }
+        .nav button.active { background: var(--main); color: white; border-color: var(--main); box-shadow: var(--neon); }
+
+        .container { max-width: 500px; margin: 20px auto; padding: 0 15px; padding-bottom: 100px; }
+        
+        /* Search Box */
+        .search-area { background: var(--card); padding: 20px; border-radius: 20px; border: 1px solid #222; margin-bottom: 20px; }
+        .search-area h3 { margin-top: 0; font-size: 14px; color: var(--main); text-transform: uppercase; }
+        .search-area p { font-size: 12px; color: #888; margin-bottom: 15px; line-height: 1.4; }
+        .input-group { display: flex; gap: 10px; }
+        input { flex: 1; background: #000; border: 1px solid #333; padding: 15px; border-radius: 12px; color: white; outline: none; transition: 0.3s; }
+        input:focus { border-color: var(--main); }
+        .btn-search { background: var(--main); border: none; padding: 0 20px; border-radius: 12px; color: white; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        .btn-search:active { transform: scale(0.95); }
+
+        /* Profile & Product Cards */
+        .res-card { animation: slideUp 0.5s ease; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        
+        .main-img { width: 100%; height: 400px; object-fit: cover; border-radius: 25px; border: 1px solid #333; }
+        .profile-info { margin-top: -50px; background: rgba(18, 18, 18, 0.95); backdrop-filter: blur(10px); border-radius: 25px; padding: 25px; border: 1px solid #222; position: relative; }
+        .online-dot { width: 12px; height: 12px; background: #00ff88; border-radius: 50%; display: inline-block; margin-right: 5px; box-shadow: 0 0 10px #00ff88; }
+        
+        .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 15px 0; }
+        .badge { font-size: 10px; padding: 5px 10px; border-radius: 6px; font-weight: 800; text-transform: uppercase; }
+        .bg-ap { background: #b128ff; color: white; }
+        .bg-vip { background: #ffd700; color: black; }
+        .bg-cr { background: var(--main); color: white; }
+
+        .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+        .stat-item { background: #1a1a1a; padding: 12px; border-radius: 15px; border: 1px solid #252525; }
+        .stat-item label { display: block; font-size: 10px; color: #555; text-transform: uppercase; margin-bottom: 3px; }
+        .stat-item span { font-weight: bold; font-size: 13px; color: #fff; }
+
+        /* Outfit Grid */
+        .outfit-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; }
+        .item-card { background: var(--card); border-radius: 18px; padding: 10px; border: 1px solid #222; text-align: center; }
+        .item-card img { width: 100%; border-radius: 12px; margin-bottom: 10px; }
+        .item-card .price { color: #00ff88; font-weight: bold; font-size: 15px; }
+        .shop-btn { display: block; background: #222; color: #ccc; text-decoration: none; font-size: 11px; padding: 8px; border-radius: 8px; margin-top: 10px; transition: 0.3s; }
+        .shop-btn:hover { background: var(--main); color: white; }
+
+        /* Footer */
+        .footer { text-align: center; padding: 30px; color: #444; font-size: 12px; }
+        .footer a { color: var(--main); text-decoration: none; font-weight: bold; }
+        
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>BOT IMVU PRIVE</h1>
+    <p>POWERED BY ISAC SANTOS</p>
+</div>
+
+<div class="nav">
+    <button onclick="tab('t-perfil', this)" class="active"><i class="fas fa-user"></i> PERFIL</button>
+    <button onclick="tab('t-outfit', this)"><i class="fas fa-tshirt"></i> LOOK</button>
+    <button onclick="tab('t-prod', this)"><i class="fas fa-shopping-bag"></i> ITEM</button>
+</div>
+
+<div class="container">
+    
+    <div id="t-perfil" class="tab-content active">
+        <div class="search-area">
+            <h3>Rastrear Usuário</h3>
+            <p>Obtenha dados sigilosos como data de registro, localização, status de relacionamento e bio completa.</p>
+            <div class="input-group">
+                <input type="number" id="in-perfil" placeholder="Digite o ID do Avatar">
+                <button class="btn-search" onclick="buscarPerfil()"><i class="fas fa-search"></i></button>
+            </div>
+        </div>
+        <div id="res-perfil"></div>
+    </div>
+
+    <div id="t-outfit" class="tab-content">
+        <div class="search-area">
+            <h3>Extrair Outfit</h3>
+            <p>Veja todas as peças que o avatar está usando no momento, incluindo itens escondidos.</p>
+            <div class="input-group">
+                <input type="number" id="in-outfit" placeholder="Digite o ID do Avatar">
+                <button class="btn-search" onclick="buscarOutfit()"><i class="fas fa-eye"></i></button>
+            </div>
+        </div>
+        <div id="res-outfit"></div>
+    </div>
+
+    <div id="t-prod" class="tab-content">
+        <div class="search-area">
+            <h3>Analisar Produto</h3>
+            <p>Verifique o lucro do criador, preço real e categoria técnica de qualquer produto da loja.</p>
+            <div class="input-group">
+                <input type="number" id="in-prod" placeholder="ID do Produto">
+                <button class="btn-search" onclick="buscarProduto()"><i class="fas fa-barcode"></i></button>
+            </div>
+        </div>
+        <div id="res-prod"></div>
+    </div>
+
+    <div class="footer">
+        Desenvolvido por <b>Isac Santos</b><br>
+        Siga no Instagram: <a href="https://instagram.com/isacvuh" target="_blank">@isacvuh</a>
+    </div>
+</div>
+
+<script>
+    function tab(id, b) {
+        document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
+        document.querySelectorAll('.nav button').forEach(x => x.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+        b.classList.add('active');
+    }
+
+    async function buscarPerfil() {
+        const id = document.getElementById('in-perfil').value;
+        const res = document.getElementById('res-perfil');
+        if(!id) return;
+        res.innerHTML = '<p style="text-align:center; color:var(--main)">⚡ Processando...</p>';
+        const r = await fetch(`/api/user/${id}`);
+        const u = await r.json();
+        if(u.erro) { res.innerHTML = "❌ ID INVÁLIDO"; return; }
+
+        res.innerHTML = `
+            <div class="res-card">
+                <img src="${u.foto}" class="main-img">
+                <div class="profile-info">
+                    <h2 style="margin:0">${u.display}</h2>
+                    <span style="color:#666; font-size:12px">@${u.username}</span>
+                    
+                    <div class="badge-row">
+                        ${u.is_ap ? '<span class="badge bg-ap">Access Pass</span>' : ''}
+                        ${u.is_vip ? '<span class="badge bg-vip">VIP</span>' : ''}
+                        ${u.is_creator ? '<span class="badge bg-cr">Criador</span>' : ''}
+                        <span class="badge" style="background:#222">${u.online ? '<span class="online-dot"></span> Online' : 'Offline'}</span>
+                    </div>
+
+                    <p style="background:#000; padding:15px; border-radius:15px; font-size:13px; color:#aaa; border: 1px solid #222">"${u.bio}"</p>
+
+                    <div class="stats-grid">
+                        <div class="stat-item"><label>País</label><span>${u.pais}</span></div>
+                        <div class="stat-item"><label>Idade/Gênero</label><span>${u.idade}, ${u.genero}</span></div>
+                        <div class="stat-item"><label>Conta criada em</label><span>${u.registrado}</span></div>
+                        <div class="stat-item"><label>Relacionamento</label><span>${u.relacao}</span></div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    async function buscarOutfit() {
+        const id = document.getElementById('in-outfit').value;
+        const res = document.getElementById('res-outfit');
+        if(!id) return;
+        res.innerHTML = '<p style="text-align:center; color:var(--main)">⚡ Mapeando Look...</p>';
+        const r = await fetch(`/api/outfit/${id}`);
+        const d = await r.json();
+        if(d.erro) { res.innerHTML = "❌ ERRO AO LER LOOK"; return; }
+        
+        let h = `<div style="text-align:center; margin-bottom:20px">
+                    <img src="${d.avatarImg}" style="width:120px; height:120px; border-radius:50%; border:2px solid var(--main); padding:5px">
+                    <h3 style="margin:10px 0 0">${d.produtos.length} Itens Detectados</h3>
+                 </div><div class="outfit-grid">`;
+        
+        d.produtos.forEach(p => {
+            h += `
+                <div class="item-card">
+                    <img src="${p.imagem}">
+                    <div class="price">${p.preco} Cr</div>
+                    <div style="font-size:11px; margin:5px 0; color:#888; height:28px; overflow:hidden">${p.nome}</div>
+                    <a href="${p.link}" target="_blank" class="shop-btn">LOJA</a>
+                </div>`;
+        });
+        h += `</div>`;
+        res.innerHTML = h;
+    }
+
+    async function buscarProduto() {
+        const id = document.getElementById('in-prod').value;
+        const res = document.getElementById('res-prod');
+        if(!id) return;
+        res.innerHTML = '<p style="text-align:center; color:var(--main)">⚡ Analisando Item...</p>';
+        const r = await fetch(`/api/product/${id}`);
+        const p = await r.json();
+        if(p.erro) { res.innerHTML = "❌ PRODUTO NÃO ENCONTRADO"; return; }
+
+        res.innerHTML = `
+            <div class="res-card">
+                <img src="${p.imagem}" class="main-img" style="height:300px">
+                <div class="profile-info">
+                    <span style="color:var(--main); font-size:10px; font-weight:bold; text-transform:uppercase">${p.categoria}</span>
+                    <h2 style="margin:5px 0">${p.nome}</h2>
+                    
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin:20px 0">
+                        <div style="font-size:24px; font-weight:bold; color:#00ff88">${p.preco} <small style="font-size:10px">Credits</small></div>
+                        <div style="font-size:12px; color:#666">Lucro: ${p.lucro} Cr</div>
+                    </div>
+
+                    <div class="stat-item" style="margin-bottom:15px">
+                        <label>Desenvolvedor</label>
+                        <span style="color:var(--main)">${p.creator}</span> <small style="color:#444">(ID: ${p.creator_id})</small>
+                    </div>
+
+                    <a href="${p.link}" target="_blank" style="text-decoration:none">
+                        <button class="btn-search" style="width:100%; height:50px; font-size:14px">🛒 VER NO SHOP OFICIAL</button>
+                    </a>
+                </div>
+            </div>
+        `;
+    }
+</script>
+</body>
+</html>
+EOF
+
+# 5. Iniciar Servidor
+node server.js
